@@ -82,8 +82,9 @@ def read_journals(journal_dir):
                     shots.append((t, e.get("System") or system, e.get("Body") or body))
         if first is not None:
             sessions.append((first, last + SESSION_SLACK))
-    timeline.sort()
-    shots.sort()
+    # sort by time only: entries with equal timestamps may hold None, which is not comparable
+    timeline.sort(key=lambda e: e[0])
+    shots.sort(key=lambda e: e[0])
     sessions.sort()
     return timeline, shots, sessions
 
@@ -110,7 +111,7 @@ def picture_time(path):
 def lookup(t, timeline, shots, sessions, tolerance):
     """Return (system, body, source) or None."""
     if shots:
-        i = bisect.bisect_left(shots, (t,))
+        i = bisect.bisect_left([s[0] for s in shots], t)
         near = [shots[j] for j in (i - 1, i) if 0 <= j < len(shots)]
         near = [s for s in near if abs(s[0] - t) <= tolerance]
         if near:
