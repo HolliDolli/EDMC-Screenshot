@@ -93,12 +93,22 @@ def plugin_start3(plugin_dir):
     return plugin_start(plugin_dir)
 
 
+def default_screenshot_dir():
+    """Elite's default screenshot folder (honours a redirected Pictures folder, e.g. OneDrive)."""
+    try:
+        from win32comext.shell import shell
+        pictures = shell.SHGetKnownFolderPath(shell.FOLDERID_Pictures, 0, 0)
+    except Exception:
+        pictures = os.path.expanduser(os.path.join("~", "Pictures"))
+    return os.path.join(pictures, "Frontier Developments", "Elite Dangerous")
+
+
 def plugin_start(plugin_dir):
     """
     Load Screenshot plugin into EDMC
     """
-    this.bmp_loc = tk.StringVar(value=config.get_str("BMP"))
-    this.png_loc = tk.StringVar(value=config.get_str("PNG"))
+    this.bmp_loc = tk.StringVar(value=config.get_str("BMP") or default_screenshot_dir())
+    this.png_loc = tk.StringVar(value=config.get_str("PNG") or this.bmp_loc.get())
     this.delete_org = tk.StringVar(value=config.get_str("DelOrg"))
     this.mkdir = tk.StringVar(value=config.get_str("Mkdir"))
     this.hideui = tk.StringVar(value=config.get_str("HideUI"))
