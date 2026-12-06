@@ -510,8 +510,9 @@ def build_xmp(meta, software, with_description=True):
     if "Commander" in meta:
         std.append("<dc:creator><rdf:Seq><rdf:li>{}</rdf:li></rdf:Seq></dc:creator>".format(
             escape("CMDR " + meta["Commander"])))
-    if "Timestamp" in meta:
-        std.append("<xmp:CreateDate>{}</xmp:CreateDate>".format(escape(meta["Timestamp"])))
+    local = local_time(meta)
+    if local:
+        std.append("<xmp:CreateDate>{}</xmp:CreateDate>".format(local.isoformat()))
     if tags:
         std.append("<dc:subject><rdf:Bag>{}</rdf:Bag></dc:subject>".format(
             "".join("<rdf:li>{}</rdf:li>".format(escape(t)) for t in tags)))
@@ -562,6 +563,16 @@ JPEG_QUALITY = 95
 def software_string():
     version = appversion() if callable(appversion) else appversion
     return "{} {} / EDMC-Screenshot {}".format(applongname, version, this.version)
+
+
+def local_time(meta):
+    """Journal timestamp (UTC) as timezone-aware local time, or None."""
+    from datetime import timezone
+    try:
+        utc = datetime.strptime(meta["Timestamp"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+        return utc.astimezone()
+    except Exception:
+        return None
 
 
 def rest_text(meta):
@@ -639,11 +650,20 @@ def build_exif(meta):
     model = " / ".join(str(meta[k]) for k in ("ShipName", "ShipIdent") if k in meta)
     if model:
         exif[0x0110] = ascii_(model)  # Model -> Kameramodell
-    if "Timestamp" in meta:
-        stamp = meta["Timestamp"].replace("-", ":").replace("T", " ").rstrip("Z")
+    local = local_time(meta)
+    if local:
+        # EXIF times carry no zone and are read as local time, so write local time plus offset
+        stamp = local.strftime("%Y:%m:%d %H:%M:%S")
+        offset = local.strftime("%z")
+        offset = offset[:3] + ":" + offset[3:]
         exif[0x0132] = stamp  # DateTime
         try:
-            exif.get_ifd(0x8769)[0x9003] = stamp  # DateTimeOriginal -> Aufnahmedatum
+            exif_ifd = exif.get_ifd(0x8769)
+            exif_ifd[0x9003] = stamp  # DateTimeOriginal -> Aufnahmedatum
+            exif_ifd[0x9004] = stamp  # DateTimeDigitized
+            exif_ifd[0x9010] = offset  # OffsetTime
+            exif_ifd[0x9011] = offset  # OffsetTimeOriginal
+            exif_ifd[0x9012] = offset  # OffsetTimeDigitized
         except Exception:
             pass
     gps = gps_ifd(meta)
