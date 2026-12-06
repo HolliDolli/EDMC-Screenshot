@@ -33,6 +33,21 @@ exiftool -XMP-ed:all "Artemis(Agrotera)_00001.jpg"
 
 Installation on Windows: download the Windows executable from https://exiftool.org/, rename `exiftool(-k).exe` to `exiftool.exe` and put it in a folder on your `PATH`.
 
+## Renaming existing screenshots – rename_screenshots.py
+
+A standalone script (no EDMC needed, Python 3; Pillow optional for reading the EXIF capture time) that compares a screenshot directory with the Elite Dangerous journal and renames each picture after the system you were in when it was taken.
+
+```
+python rename_screenshots.py "D:\Pictures\Elite"            # dry run: only shows what would happen
+python rename_screenshots.py "D:\Pictures\Elite" --apply    # really rename, writes rename_log.csv
+python rename_screenshots.py --undo "D:\Pictures\Elite\rename_log.csv"
+```
+
+* Capture time: EXIF DateTimeOriginal if present, otherwise the older of file creation / modification time
+* System: a journal `Screenshot` event within 10 s (also gives the body), otherwise the last `Location` / `FSDJump` / `CarrierJump` before that time; pictures taken outside a journal session are left alone
+* Options: `--pattern "{system}({body})_{datetime}"` (fields: `system body date time datetime orig`, default `{system}_{datetime}`), `--journal DIR`, `--tolerance SECONDS`, `-r` for subdirectories
+* Handles BMP, JPG and PNG; existing names are never overwritten (a `_2`, `_3` … suffix is added)
+
 # Installation
 Download the [latest release](https://github.com/NoFoolLikeOne/EDMC-Screenshot/releases), open the archive (zip) and extract the folder  to your EDMC plugin folder.
 
