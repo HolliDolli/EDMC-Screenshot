@@ -463,13 +463,76 @@ def collect_metadata(cmdr, system, station, body, entry, state):
     return {k: v for k, v in meta.items() if v not in (None, "")}
 
 
+def summary_text(meta):
+    """One-line human readable summary, used for title/description fields."""
+    parts = [" / ".join(str(meta[k]) for k in ("System", "Body", "Station") if k in meta)]
+    if "Latitude" in meta and "Longitude" in meta:
+        parts.append("Lat {:.4f} Lon {:.4f}".format(meta["Latitude"], meta["Longitude"]))
+    if "ShipType" in meta:
+        ship = meta["ShipType"]
+        if "ShipName" in meta:
+            ship += ' "{}"'.format(meta["ShipName"])
+        if "ShipIdent" in meta:
+            ship += " ({})".format(meta["ShipIdent"])
+        parts.append(ship)
+    if "Commander" in meta:
+        parts.append("CMDR " + meta["Commander"])
+    return " | ".join(p for p in parts if p)
+
+
+def build_xmp(meta, software):
+    """XMP packet: standard fields for Windows Explorer & co., all values in a custom 'ed' namespace."""
+    from xml.sax.saxutils import escape
+
+    def alt(v):
+        return '<rdf:Alt><rdf:li xml:lang="x-default">{}</rdf:li></rdf:Alt>'.format(escape(v))
+
+    title = " / ".join(str(meta[k]) for k in ("System", "Body") if k in meta)
+    summary = summary_text(meta)
+    tags = [str(meta[k]) for k in ("System", "Body", "Station", "ShipType", "ShipName") if k in meta]
+
+    std = [
+        "<dc:title>{}</dc:title>".format(alt(title)),
+        "<dc:description>{}</dc:description>".format(alt(summary)),
+        "<exif:UserComment>{}</exif:UserComment>".format(alt(summary)),
+        "<xmp:CreatorTool>{}</xmp:CreatorTool>".format(escape(software)),
+    ]
+    if "Commander" in meta:
+        std.append("<dc:creator><rdf:Seq><rdf:li>{}</rdf:li></rdf:Seq></dc:creator>".format(
+            escape("CMDR " + meta["Commander"])))
+    if "Timestamp" in meta:
+        std.append("<xmp:CreateDate>{}</xmp:CreateDate>".format(escape(meta["Timestamp"])))
+    if tags:
+        std.append("<dc:subject><rdf:Bag>{}</rdf:Bag></dc:subject>".format(
+            "".join("<rdf:li>{}</rdf:li>".format(escape(t)) for t in tags)))
+    custom = [
+        "<ed:{0}>{1}</ed:{0}>".format(k, escape(v if isinstance(v, str) else json.dumps(v)))
+        for k, v in meta.items()
+    ]
+    return (
+        '<?xpacket begin="\ufeff" id="W5M0MpCehiHzreSzNTczkc9d"?>'
+        '<x:xmpmeta xmlns:x="adobe:ns:meta/">'
+        '<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">'
+        '<rdf:Description rdf:about=""'
+        ' xmlns:dc="http://purl.org/dc/elements/1.1/"'
+        ' xmlns:xmp="http://ns.adobe.com/xap/1.0/"'
+        ' xmlns:exif="http://ns.adobe.com/exif/1.0/"'
+        ' xmlns:ed="https://github.com/HolliDolli/EDMC-Screenshot/ns/1.0/">'
+        + "".join(std + custom)
+        + "</rdf:Description></rdf:RDF></x:xmpmeta>"
+        '<?xpacket end="w"?>'
+    )
+
+
 def build_pnginfo(meta):
     """Store metadata as PNG text chunks: one readable chunk per field plus the full set as JSON."""
     info = PngInfo()
     if not meta:
         return info
     version = appversion() if callable(appversion) else appversion
-    info.add_text("Software", "{} {} / EDMC-Screenshot {}".format(applongname, version, this.version))
+    software = "{} {} / EDMC-Screenshot {}".format(applongname, version, this.version)
+    info.add_text("Software", software)
+    info.add_itxt("XML:com.adobe.xmp", build_xmp(meta, software))
     if "Commander" in meta:
         info.add_text("Author", "CMDR " + meta["Commander"])
     if "Timestamp" in meta:
@@ -477,6 +540,7 @@ def build_pnginfo(meta):
     info.add_text(
         "Title", " / ".join(str(meta[k]) for k in ("System", "Body") if k in meta)
     )
+    info.add_itxt("Description", summary_text(meta))
     for k, v in meta.items():
         info.add_itxt("ED:" + k, v if isinstance(v, str) else json.dumps(v))
     info.add_itxt("ED:Metadata", json.dumps(meta, ensure_ascii=False))
