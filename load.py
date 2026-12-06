@@ -115,6 +115,7 @@ def plugin_start(plugin_dir):
     this.timer = tk.StringVar(value=config.get_str("Timer"))
     this.scanshot = tk.StringVar(value=config.get_str("Scanshot"))
     this.vdebug = tk.StringVar(value=config.get_str("Debug"))
+    this.fmt = tk.StringVar(value=config.get_str("Format") or "JPEG")
     this.gamemode = "None"
     if config.get_str("Mask"):
         this.mask = tk.StringVar(value=config.get_str("Mask"))
@@ -139,6 +140,7 @@ def prefs_changed(cmdr, is_beta):
     config.set("Timer", this.timer.get())
     config.set("Scanshot", this.scanshot.get())
     config.set("Debug", this.vdebug.get())
+    config.set("Format", this.fmt.get())
     config.set("Mask", this.maskVar.get())
     debug("PREF: " + this.mask.get())
     debug("PREF: " + this.mask.get())
@@ -219,8 +221,10 @@ def plugin_prefs(parent, cmdr, is_beta):
     maskVar.trace("w", change_mask)
     popupTypes.grid(row=6, column=1, columnspan=2, sticky=tk.W)
     popLabel.grid(padx=10, row=6, column=0, sticky=tk.W)
+    nb.Label(frame, text="File Format").grid(padx=10, row=7, column=0, sticky=tk.W)
+    tk.OptionMenu(frame, this.fmt, "JPEG", "PNG").grid(row=7, column=1, columnspan=2, sticky=tk.W)
     nb.Checkbutton(frame, text="Enable Debugging", variable=this.vdebug).grid(
-        padx=10, row=7, column=0, sticky=tk.EW
+        padx=10, row=8, column=0, sticky=tk.EW
     )
 
     return frame
@@ -337,13 +341,18 @@ def getFileMask(source, system, body, cmdr):
     mask = mask.replace("NNNNN", sequencemask)
     mask = mask.replace("DATE", datetime.utcnow().strftime("%Y-%m-%d_%H-%M-%S"))
 
-    # mask=system+'('+body+')_'+sequencemask+'.png'
+    # file extension follows the selected format (stored masks end in .png)
+    mask = os.path.splitext(mask)[0] + file_ext()
 
     # We want to distinguish high res could make this optional
     if isHighRes(source):
         mask = "HighRes_" + mask
 
     return mask
+
+
+def file_ext():
+    return ".png" if this.fmt.get() == "PNG" else ".jpg"
 
 
 def getFilename(source, system, body, cmdr):
@@ -529,8 +538,7 @@ def build_pnginfo(meta):
     info = PngInfo()
     if not meta:
         return info
-    version = appversion() if callable(appversion) else appversion
-    software = "{} {} / EDMC-Screenshot {}".format(applongname, version, this.version)
+    software = software_string()
     info.add_text("Software", software)
     info.add_itxt("XML:com.adobe.xmp", build_xmp(meta, software))
     if "Commander" in meta:
@@ -547,25 +555,97 @@ def build_pnginfo(meta):
     return info
 
 
-def save_png(img, filename):
-    try:
-        pnginfo = build_pnginfo(this.meta)
-    except Exception as e:
-        print("[Screenshot] building pnginfo failed: {!r}".format(e))
-        pnginfo = None
-    img.save(filename, "PNG", pnginfo=pnginfo)
+JPEG_QUALITY = 95
+
+
+def software_string():
+    version = appversion() if callable(appversion) else appversion
+    return "{} {} / EDMC-Screenshot {}".format(applongname, version, this.version)
+
+
+def build_exif(meta):
+    """EXIF incl. the Windows XP* tags, which Explorer shows under Properties > Details."""
+    def xp(text):  # XP* tags are UTF-16LE, null terminated
+        return (text + "\0").encode("utf-16-le")
+
+    def ascii_(text):
+        return text.encode("ascii", "replace").decode("ascii")
+
+    exif = Image.Exif()
+    title = " / ".join(str(meta[k]) for k in ("System", "Body") if k in meta)
+    summary = summary_text(meta)
+    tags = [str(meta[k]) for k in ("System", "Body", "Station", "ShipType", "ShipName") if k in meta]
+    exif[0x0131] = ascii_(software_string())  # Software
+    exif[0x010E] = ascii_(summary)  # ImageDescription
+    exif[0x9C9B] = xp(title)  # XPTitle
+    exif[0x9C9F] = xp(title)  # XPSubject
+    exif[0x9C9C] = xp(summary)  # XPComment
+    if tags:
+        exif[0x9C9E] = xp(";".join(tags))  # XPKeywords
+    if "Commander" in meta:
+        exif[0x013B] = ascii_("CMDR " + meta["Commander"])  # Artist
+        exif[0x9C9D] = xp("CMDR " + meta["Commander"])  # XPAuthor
+    if "Timestamp" in meta:
+        stamp = meta["Timestamp"].replace("-", ":").replace("T", " ").rstrip("Z")
+        exif[0x0132] = stamp  # DateTime
+        try:
+            exif.get_ifd(0x8769)[0x9003] = stamp  # DateTimeOriginal
+        except Exception:
+            pass
+    return exif
+
+
+def insert_xmp(jpeg, xmp):
+    """Insert an XMP APP1 segment after the existing APPn segments (independent of the Pillow version)."""
+    payload = b"http://ns.adobe.com/xap/1.0/\x00" + xmp.encode("utf-8")
+    if len(payload) + 2 > 0xFFFF:
+        return jpeg
+    pos = 2  # after SOI
+    while pos + 4 <= len(jpeg) and jpeg[pos] == 0xFF and 0xE0 <= jpeg[pos + 1] <= 0xEF:
+        pos += 2 + int.from_bytes(jpeg[pos + 2:pos + 4], "big")
+    segment = b"\xff\xe1" + (len(payload) + 2).to_bytes(2, "big") + payload
+    return jpeg[:pos] + segment + jpeg[pos:]
+
+
+def save_image(img, filename):
+    meta = this.meta
+    if filename.lower().endswith(".png"):
+        try:
+            pnginfo = build_pnginfo(meta)
+        except Exception as e:
+            print("[Screenshot] building pnginfo failed: {!r}".format(e))
+            pnginfo = None
+        img.save(filename, "PNG", pnginfo=pnginfo)
+        return
+
+    extra = {}
+    if meta:
+        try:
+            extra["exif"] = build_exif(meta)
+        except Exception as e:
+            print("[Screenshot] building exif failed: {!r}".format(e))
+    buf = io.BytesIO()
+    img.convert("RGB").save(buf, "JPEG", quality=JPEG_QUALITY, **extra)
+    data = buf.getvalue()
+    if meta:
+        try:
+            data = insert_xmp(data, build_xmp(meta, software_string()))
+        except Exception as e:
+            print("[Screenshot] adding xmp failed: {!r}".format(e))
+    with open(filename, "wb") as f:
+        f.write(data)
 
 
 def save_screenshot(event):
     if this.crop_status:
-        save_png(this.im, this.converted)
+        save_image(this.im, this.converted)
         this.status["text"] = "Full Screen Saved"
 
 
 def save_crop(event):
     if this.crop_status:
         debug("saving crop?")
-        save_png(this.crop, this.converted)
+        save_image(this.crop, this.converted)
         this.status["text"] = "Crop Saved"
 
 
@@ -637,9 +717,9 @@ def process_screenshot(cmdr, system, station, entry, state):
         this.meta = {}
     debug("Metadata: {}".format(this.meta))
 
-    # open the image and save it as PNG (with metadata)
+    # open the image and save it as JPEG/PNG (with metadata)
     this.im = Image.open(original)
-    save_png(this.im, converted)
+    save_image(this.im, converted)
 
     # create a thumbnail
     this._IMG_THUMB = tk.PhotoImage(data=thumbnail(this.im, 75, "y"))

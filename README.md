@@ -1,5 +1,9 @@
 # EDMC-Screenshot
-A plugin for EDMC that detects screenshot events are converts them to PNG format
+A plugin for EDMC that detects screenshot events and converts them to JPEG (default) or PNG format
+
+* Metadata is embedded in every converted file: system, body/station, planetary coordinates (latitude, longitude, altitude, heading), ship (type, name, ident), commander, game mode and timestamp
+  * JPEG: EXIF (incl. Windows Title/Comment/Author/Tags, visible in Explorer under Properties > Details) and XMP
+  * PNG: text chunks (`ED:*`) and XMP
 
 * The plugin takes the existing screenshot file and generate a new name based on the selected mask
 * The converted file can be saved to a different directory or drive from the orginal file. 
@@ -27,7 +31,8 @@ Go to file/settings and put in:
 * Choose whether to delete the original file
 * Group files by system directory
 * Hide the user interface
-* Choose a file mask 
+* Choose a file mask (the extension follows the selected format)
+* Choose the file format: JPEG (default, quality 95) or PNG
 * Instruct the timer to use High Res Screenshots (not recommended)
 * Enable Debugging (not recommended)  C:\Users\YOURUSERNAME\AppData\Local\Temp\EDMarketConnector.log
 
