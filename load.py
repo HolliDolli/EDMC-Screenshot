@@ -462,7 +462,12 @@ def build_pnginfo(meta):
 
 
 def save_png(img, filename):
-    img.save(filename, "PNG", pnginfo=build_pnginfo(this.meta))
+    try:
+        pnginfo = build_pnginfo(this.meta)
+    except Exception as e:
+        print("[Screenshot] building pnginfo failed: {!r}".format(e))
+        pnginfo = None
+    img.save(filename, "PNG", pnginfo=pnginfo)
 
 
 def save_screenshot(event):
@@ -513,83 +518,98 @@ def journal_entry(cmdr, is_beta, system, station, entry, state):
             this.thargoid = False
 
     if entry["event"] == "Screenshot":
+        try:
+            process_screenshot(cmdr, system, station, entry, state)
+        except Exception as e:
+            import traceback
+            traceback.print_exc()  # landet im EDMC-Log
+            this.processing = False
+            msg = "Error: {}: {}".format(type(e).__name__, e)
+            this.status["text"] = msg if len(msg) <= 60 else msg[:57] + "..."
 
-        if "Body" in entry:
-            body = entry["Body"]
-        else:
-            body = station
 
-        this.processing = True
-        # we can set status to error because it wont be shown unless we fail
-        this.status["text"] = "error"
-        focus = getGuiFocus()
+def process_screenshot(cmdr, system, station, entry, state):
 
-        original = getBmpPath(entry["Filename"])
-        converted = getFilename(entry["Filename"][13:], system, body, cmdr)
-        this.converted = converted
+    if "Body" in entry:
+        body = entry["Body"]
+    else:
+        body = station
 
+    this.processing = True
+    # we can set status to error because it wont be shown unless we fail
+    this.status["text"] = "error"
+    focus = getGuiFocus()
+
+    original = getBmpPath(entry["Filename"])
+    converted = getFilename(entry["Filename"][13:], system, body, cmdr)
+    this.converted = converted
+
+    try:
         this.meta = collect_metadata(cmdr, system, station, body, entry, state)
-        debug("Metadata: {}".format(this.meta))
+    except Exception as e:
+        print("[Screenshot] metadata failed: {!r}".format(e))
+        this.meta = {}
+    debug("Metadata: {}".format(this.meta))
 
-        # open the image and save it as PNG (with metadata)
-        this.im = Image.open(original)
-        save_png(this.im, converted)
+    # open the image and save it as PNG (with metadata)
+    this.im = Image.open(original)
+    save_png(this.im, converted)
 
-        # create a thumbnail
-        this._IMG_THUMB = tk.PhotoImage(data=thumbnail(this.im, 75, "y"))
-        this.screenshot["image"] = this._IMG_THUMB
-        this.screenshot.grid()
+    # create a thumbnail
+    this._IMG_THUMB = tk.PhotoImage(data=thumbnail(this.im, 75, "y"))
+    this.screenshot["image"] = this._IMG_THUMB
+    this.screenshot.grid()
 
-        crop = True
-        if this.thargscan:
-            this.thargscan = False
-            width = int(entry.get("Width"))
-            height = int(entry.get("Height"))
-            # box – The crop rectangle, as a (left, upper, right, lower)-tuple.
-            this.crop = this.im.crop((0, height / 2, width / 2, height))
-        elif focus == TARGET_PANEL:
-            debug("TARGET")
-            this.crop = this.im.crop((850, 279, 1306, 538))
-        elif focus == COMMS_PANEL:
-            this.crop = this.im.crop((406, 123, 919, 832))
-        elif focus == ROLE_PANEL:
-            this.crop = this.im.crop((451, 270, 1460, 837))
-        elif focus == SYSTEMS_PANEL:
-            this.crop = this.im.crop((451, 270, 1460, 837))
-        elif this.thargoid:
-            this.thargoid = False
-            width = int(entry.get("Width"))
-            height = int(entry.get("Height"))
-            # box – The crop rectangle, as a (left, upper, right, lower)-tuple.
-            this.crop = this.im.crop((0, height / 2, width / 2, height))
-        else:
-            crop = False
+    crop = True
+    if this.thargscan:
+        this.thargscan = False
+        width = int(entry.get("Width"))
+        height = int(entry.get("Height"))
+        # box – The crop rectangle, as a (left, upper, right, lower)-tuple.
+        this.crop = this.im.crop((0, height / 2, width / 2, height))
+    elif focus == TARGET_PANEL:
+        debug("TARGET")
+        this.crop = this.im.crop((850, 279, 1306, 538))
+    elif focus == COMMS_PANEL:
+        this.crop = this.im.crop((406, 123, 919, 832))
+    elif focus == ROLE_PANEL:
+        this.crop = this.im.crop((451, 270, 1460, 837))
+    elif focus == SYSTEMS_PANEL:
+        this.crop = this.im.crop((451, 270, 1460, 837))
+    elif this.thargoid:
+        this.thargoid = False
+        width = int(entry.get("Width"))
+        height = int(entry.get("Height"))
+        # box – The crop rectangle, as a (left, upper, right, lower)-tuple.
+        this.crop = this.im.crop((0, height / 2, width / 2, height))
+    else:
+        crop = False
 
-        if crop and not isHighRes(entry["Filename"][13:]):
-            this.crop_status = True
-            debug("Cropping")
-            this._IMG_CROP = tk.PhotoImage(data=thumbnail(this.crop, 75, "y"))
-            this.cropped["image"] = this._IMG_CROP
-            this.cropped.grid()
-        else:
-            this.crop_status = False
-            this.cropped.grid_remove()
+    if crop and not isHighRes(entry["Filename"][13:]):
+        this.crop_status = True
+        debug("Cropping")
+        this._IMG_CROP = tk.PhotoImage(data=thumbnail(this.crop, 75, "y"))
+        this.cropped["image"] = this._IMG_CROP
+        this.cropped.grid()
+    else:
+        this.crop_status = False
+        this.cropped.grid_remove()
 
-        if this.delete_org.get() == "1":
-            # append to the delete_queue
-            # set a timer to delete it in 30 seconds
-            # this will let other plugins work with this one
-            grace_period = 1000 * 60
-            debug("delete in {} seconds {}".format(grace_period / 1000, original))
-            this.delete_queue.append(original)
-            this.parent.after(grace_period, delete_first)
+    if this.delete_org.get() == "1":
+        # append to the delete_queue
+        # set a timer to delete it in 30 seconds
+        # this will let other plugins work with this one
+        grace_period = 1000 * 60
+        debug("delete in {} seconds {}".format(grace_period / 1000, original))
+        this.delete_queue.append(original)
+        this.parent.after(grace_period, delete_first)
 
-        this.processing = False
-        if len(os.path.basename(converted)) > 30:
-            this.status["text"] = os.path.basename(converted)[0:30] + "..."
-        else:
-            this.status["text"] = os.path.basename(converted)
-        this.status["url"] = os.path.dirname(converted)
+    this.processing = False
+    if len(os.path.basename(converted)) > 30:
+        this.status["text"] = os.path.basename(converted)[0:30] + "..."
+    else:
+        this.status["text"] = os.path.basename(converted)
+    this.status["url"] = os.path.dirname(converted)
 
 
 def open_directory(event):
