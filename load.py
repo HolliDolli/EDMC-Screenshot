@@ -489,7 +489,7 @@ def summary_text(meta):
     return " | ".join(p for p in parts if p)
 
 
-def build_xmp(meta, software):
+def build_xmp(meta, software, with_description=True):
     """XMP packet: standard fields for Windows Explorer & co., all values in a custom 'ed' namespace."""
     from xml.sax.saxutils import escape
 
@@ -502,10 +502,11 @@ def build_xmp(meta, software):
 
     std = [
         "<dc:title>{}</dc:title>".format(alt(title)),
-        "<dc:description>{}</dc:description>".format(alt(summary)),
-        "<exif:UserComment>{}</exif:UserComment>".format(alt(summary)),
         "<xmp:CreatorTool>{}</xmp:CreatorTool>".format(escape(software)),
     ]
+    if with_description:
+        std.append("<dc:description>{}</dc:description>".format(alt(summary)))
+        std.append("<exif:UserComment>{}</exif:UserComment>".format(alt(summary)))
     if "Commander" in meta:
         std.append("<dc:creator><rdf:Seq><rdf:li>{}</rdf:li></rdf:Seq></dc:creator>".format(
             escape("CMDR " + meta["Commander"])))
@@ -563,8 +564,51 @@ def software_string():
     return "{} {} / EDMC-Screenshot {}".format(applongname, version, this.version)
 
 
+def rest_text(meta):
+    """What has no dedicated Explorer field goes into the comment."""
+    parts = []
+    if "Heading" in meta:
+        parts.append("Heading {}\u00b0".format(meta["Heading"]))
+    if "GameMode" in meta:
+        parts.append("Mode " + str(meta["GameMode"]))
+    if meta.get("OnFoot"):
+        parts.append("On foot")
+    if meta.get("Taxi"):
+        parts.append("Taxi")
+    if "StarPos" in meta:
+        parts.append("StarPos " + ", ".join(str(c) for c in meta["StarPos"]))
+    if "SystemAddress" in meta:
+        parts.append("SystemAddress {}".format(meta["SystemAddress"]))
+    return " | ".join(parts)
+
+
+def gps_ifd(meta):
+    """Planetary coordinates into the EXIF GPS fields (Explorer shows them as latitude/longitude/altitude)."""
+    def dms(value):
+        value = abs(float(value))
+        d = int(value)
+        m = int((value - d) * 60)
+        sec = round((value - d - m / 60) * 3600, 4)
+        return (float(d), float(m), sec)
+
+    gps = {}
+    if "Latitude" in meta and "Longitude" in meta:
+        gps[0] = b"\x02\x03\x00\x00"  # GPSVersionID
+        gps[1] = "N" if meta["Latitude"] >= 0 else "S"
+        gps[2] = dms(meta["Latitude"])
+        gps[3] = "E" if meta["Longitude"] >= 0 else "W"
+        gps[4] = dms(meta["Longitude"])
+    if "Altitude" in meta:
+        gps[5] = b"\x00" if meta["Altitude"] >= 0 else b"\x01"  # above / below reference
+        gps[6] = abs(float(meta["Altitude"]))
+    if "Heading" in meta:
+        gps[16] = "T"
+        gps[17] = float(meta["Heading"]) % 360
+    return gps
+
+
 def build_exif(meta):
-    """EXIF incl. the Windows XP* tags, which Explorer shows under Properties > Details."""
+    """EXIF mapped onto the fields Windows Explorer shows under Properties > Details."""
     def xp(text):  # XP* tags are UTF-16LE, null terminated
         return (text + "\0").encode("utf-16-le")
 
@@ -573,25 +617,41 @@ def build_exif(meta):
 
     exif = Image.Exif()
     title = " / ".join(str(meta[k]) for k in ("System", "Body") if k in meta)
-    summary = summary_text(meta)
+    subject = meta.get("Station") or meta.get("Body") or ""
     tags = [str(meta[k]) for k in ("System", "Body", "Station", "ShipType", "ShipName") if k in meta]
-    exif[0x0131] = ascii_(software_string())  # Software
-    exif[0x010E] = ascii_(summary)  # ImageDescription
-    exif[0x9C9B] = xp(title)  # XPTitle
-    exif[0x9C9F] = xp(title)  # XPSubject
-    exif[0x9C9C] = xp(summary)  # XPComment
+    rest = rest_text(meta)
+
+    exif[0x0131] = ascii_(software_string())  # Software -> Programmname
+    if title:
+        exif[0x010E] = ascii_(title)  # ImageDescription -> Titel
+        exif[0x9C9B] = xp(title)  # XPTitle -> Titel
+    if subject:
+        exif[0x9C9F] = xp(str(subject))  # XPSubject -> Betreff
+    if rest:
+        exif[0x9C9C] = xp(rest)  # XPComment -> Kommentare
     if tags:
-        exif[0x9C9E] = xp(";".join(tags))  # XPKeywords
+        exif[0x9C9E] = xp(";".join(tags))  # XPKeywords -> Markierungen
     if "Commander" in meta:
-        exif[0x013B] = ascii_("CMDR " + meta["Commander"])  # Artist
-        exif[0x9C9D] = xp("CMDR " + meta["Commander"])  # XPAuthor
+        exif[0x013B] = ascii_("CMDR " + meta["Commander"])  # Artist -> Autoren
+        exif[0x9C9D] = xp("CMDR " + meta["Commander"])  # XPAuthor -> Autoren
+    if "ShipType" in meta:
+        exif[0x010F] = ascii_(meta["ShipType"])  # Make -> Kamerahersteller
+    model = " / ".join(str(meta[k]) for k in ("ShipName", "ShipIdent") if k in meta)
+    if model:
+        exif[0x0110] = ascii_(model)  # Model -> Kameramodell
     if "Timestamp" in meta:
         stamp = meta["Timestamp"].replace("-", ":").replace("T", " ").rstrip("Z")
         exif[0x0132] = stamp  # DateTime
         try:
-            exif.get_ifd(0x8769)[0x9003] = stamp  # DateTimeOriginal
+            exif.get_ifd(0x8769)[0x9003] = stamp  # DateTimeOriginal -> Aufnahmedatum
         except Exception:
             pass
+    gps = gps_ifd(meta)
+    if gps:
+        try:
+            exif.get_ifd(0x8825).update(gps)
+        except Exception as e:
+            print("[Screenshot] writing GPS failed: {!r}".format(e))
     return exif
 
 
@@ -629,7 +689,7 @@ def save_image(img, filename):
     data = buf.getvalue()
     if meta:
         try:
-            data = insert_xmp(data, build_xmp(meta, software_string()))
+            data = insert_xmp(data, build_xmp(meta, software_string(), with_description=False))
         except Exception as e:
             print("[Screenshot] adding xmp failed: {!r}".format(e))
     with open(filename, "wb") as f:

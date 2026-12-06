@@ -2,7 +2,11 @@
 A plugin for EDMC that detects screenshot events and converts them to JPEG (default) or PNG format
 
 * Metadata is embedded in every converted file: system, body/station, planetary coordinates (latitude, longitude, altitude, heading), ship (type, name, ident), commander, game mode and timestamp
-  * JPEG: EXIF (incl. Windows Title/Comment/Author/Tags, visible in Explorer under Properties > Details) and XMP
+  * JPEG: EXIF mapped onto fields Windows Explorer shows under Properties > Details, plus XMP with every value as its own field (`ed:*`)
+    * Title: system / body, Subject: station or body, Authors: CMDR, Tags: system, body, station, ship
+    * Camera maker: ship type, Camera model: ship name / ident, Date taken: journal timestamp
+    * GPS latitude / longitude / altitude / direction: planetary coordinates (photo tools will place these on an Earth map)
+    * Comments: heading, game mode, StarPos, SystemAddress
   * PNG: text chunks (`ED:*`) and XMP
 
 * The plugin takes the existing screenshot file and generate a new name based on the selected mask
