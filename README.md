@@ -35,18 +35,65 @@ Installation on Windows: download the Windows executable from https://exiftool.o
 
 ## Renaming existing screenshots – rename_screenshots.py
 
-A standalone script (no EDMC needed, Python 3; Pillow optional for reading the EXIF capture time) that compares a screenshot directory with the Elite Dangerous journal and renames each picture after the system you were in when it was taken.
+A standalone script that compares a screenshot directory with the Elite Dangerous journal and renames each picture after the star system you were in when it was taken. It does not need EDMC.
+
+### Requirements
+* Python 3 (standard library only)
+* Optional: [Pillow](https://pypi.org/project/pillow/) (`pip install pillow`) to read the capture time from the EXIF data of JPEG files
+
+### Usage
+Open a command prompt in the plugin folder and run:
 
 ```
-python rename_screenshots.py "D:\Pictures\Elite"            # dry run: only shows what would happen
-python rename_screenshots.py "D:\Pictures\Elite" --apply    # really rename, writes rename_log.csv
-python rename_screenshots.py --undo "D:\Pictures\Elite\rename_log.csv"
+python rename_screenshots.py "C:\path\to\screenshots"
 ```
 
-* Capture time: EXIF DateTimeOriginal if present, otherwise the older of file creation / modification time
-* System: a journal `Screenshot` event within 10 s (also gives the body), otherwise the last `Location` / `FSDJump` / `CarrierJump` before that time; pictures taken outside a journal session are left alone
-* Options: `--pattern "{system}({body})_{datetime}"` (fields: `system body date time datetime orig`, default `{system}_{datetime}`), `--journal DIR`, `--tolerance SECONDS`, `-r` for subdirectories
-* Handles BMP, JPG and PNG; existing names are never overwritten (a `_2`, `_3` … suffix is added)
+This is a **dry run**: it only lists what it would rename. Example output:
+
+```
+Journal: 1843 location entries, 212 screenshot events, 96 sessions
+
+Screenshot_0170.bmp  ->  Artemis_2026-12-06_11-30-12.bmp   [screenshot event]
+Khepri (20261204-200734).png  ->  Khepri_2026-12-04_20-07-34.png   [journal timeline]
+no match (outside journal sessions): wallpaper.png
+
+2 to rename, 1 without match
+Dry run - nothing renamed. Add --apply to rename.
+```
+
+If the list looks right, rename for real:
+
+```
+python rename_screenshots.py "C:\path\to\screenshots" --apply
+```
+
+Every rename is recorded in `rename_log.csv` in the screenshot directory. To revert:
+
+```
+python rename_screenshots.py --undo "C:\path\to\screenshots\rename_log.csv"
+```
+
+### Options
+| Option | Meaning |
+|---|---|
+| `--apply` | really rename (default is a dry run) |
+| `--pattern TEXT` | new file name without extension. Fields: `{system}` `{body}` `{date}` `{time}` `{datetime}` `{orig}` (original name). Default: `{system}_{datetime}`. Example with body: `"{system}({body})_{datetime}"` |
+| `--journal DIR` | journal directory. Default: `%USERPROFILE%\Saved Games\Frontier Developments\Elite Dangerous` |
+| `--tolerance SEC` | maximum distance to a journal `Screenshot` event, default 10 seconds |
+| `-r`, `--recursive` | include subdirectories |
+| `--undo LOG` | revert the renames listed in a `rename_log.csv` |
+
+### How a picture is matched
+1. **Capture time:** EXIF `DateTimeOriginal` if present (time zone offset honoured), otherwise the older of the file's creation and modification time.
+2. **System:** if a journal `Screenshot` event lies within the tolerance, its system and body are used. Otherwise the last `Location`, `FSDJump` or `CarrierJump` before the capture time is used.
+3. Pictures taken outside a game session (no journal running at that time) are **not renamed** and reported as "no match".
+
+### Notes and limitations
+* Existing files are never overwritten; on a name clash `_2`, `_3`, … is appended.
+* Files whose name already matches the pattern are skipped, so the script can be run repeatedly.
+* Copies without EXIF data whose file date changed when copying get a wrong capture time and therefore possibly a wrong system – always check the dry run first.
+* The body is only reliable when a `Screenshot` event matches; otherwise `{body}` is usually `Unknown`.
+* Handles BMP, JPG/JPEG and PNG; other files are ignored.
 
 # Installation
 Download the [latest release](https://github.com/NoFoolLikeOne/EDMC-Screenshot/releases), open the archive (zip) and extract the folder  to your EDMC plugin folder.
