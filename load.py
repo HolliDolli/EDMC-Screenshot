@@ -424,13 +424,24 @@ def getGuiFocus():
         return
 
 
+def game_mode():
+    """LoadGame may predate this EDMC session, so fall back to EDMC's own record."""
+    if this.gamemode not in (None, "None"):
+        return this.gamemode
+    try:
+        from monitor import monitor
+        return monitor.mode
+    except Exception:
+        return None
+
+
 def collect_metadata(cmdr, system, station, body, entry, state):
     """Gather metadata for the screenshot from the journal event and EDMC state."""
     ship_type = state.get("ShipType")
     meta = {
         "Timestamp": entry.get("timestamp"),
         "Commander": cmdr,
-        "GameMode": this.gamemode,
+        "GameMode": game_mode(),
         "System": entry.get("System") or system,
         "SystemAddress": state.get("SystemAddress"),
         "StarPos": state.get("StarPos"),
@@ -457,7 +468,8 @@ def build_pnginfo(meta):
     info = PngInfo()
     if not meta:
         return info
-    info.add_text("Software", "{} {} / EDMC-Screenshot {}".format(applongname, appversion, this.version))
+    version = appversion() if callable(appversion) else appversion
+    info.add_text("Software", "{} {} / EDMC-Screenshot {}".format(applongname, version, this.version))
     if "Commander" in meta:
         info.add_text("Author", "CMDR " + meta["Commander"])
     if "Timestamp" in meta:
