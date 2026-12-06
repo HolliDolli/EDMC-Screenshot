@@ -18,6 +18,21 @@ A plugin for EDMC that detects screenshot events and converts them to JPEG (defa
 
 ![Screenshot](example.png)
 
+## Viewing the metadata – exiftool required
+
+> **To see *all* embedded metadata you need [ExifTool](https://exiftool.org/)** (or another metadata viewer such as XnView MP or digiKam).
+> The plugin itself does **not** need ExifTool – it writes the metadata on its own.
+
+* **Windows Explorer** (Properties > Details) only shows the mapped standard fields of JPEG files (title, subject, authors, tags, camera = ship, GPS = planetary coordinates, comments). It shows **nothing** for PNG text chunks and none of the individual `ed:*` fields.
+* **ExifTool** shows every field, e.g.:
+
+```
+exiftool -G1 -a "Artemis(Agrotera)_00001.jpg"
+exiftool -XMP-ed:all "Artemis(Agrotera)_00001.jpg"
+```
+
+Installation on Windows: download the Windows executable from https://exiftool.org/, rename `exiftool(-k).exe` to `exiftool.exe` and put it in a folder on your `PATH`.
+
 # Installation
 Download the [latest release](https://github.com/NoFoolLikeOne/EDMC-Screenshot/releases), open the archive (zip) and extract the folder  to your EDMC plugin folder.
 
