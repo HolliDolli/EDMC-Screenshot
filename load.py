@@ -19,6 +19,12 @@ import sys
 
 ## are we 64 bit?
 from PIL import Image
+from PIL.PngImagePlugin import PngInfo
+
+try:
+    from edmc_data import ship_name_map
+except ImportError:
+    ship_name_map = {}
 
 import tkinter as tk
 import tkinter.ttk
@@ -61,6 +67,7 @@ this.version = "7.1.0"
 this.version_url = "https://docs.google.com/spreadsheets/d/e/2PACX-1vSy9ij93j2qbwD-1_bXlI5IfO4EUD4ozNX2GJ2Do5tZNl-udWIqBHxYbtmcMRwvF6favzay3zY2LpH5/pub?gid=0&single=true&output=tsv"
 
 this.delete_queue = collections.deque()
+this.meta = {}
 
 
 def checkVersion():
@@ -407,16 +414,67 @@ def getGuiFocus():
         return
 
 
+def collect_metadata(cmdr, system, station, body, entry, state):
+    """Gather metadata for the screenshot from the journal event and EDMC state."""
+    ship_type = state.get("ShipType")
+    meta = {
+        "Timestamp": entry.get("timestamp"),
+        "Commander": cmdr,
+        "GameMode": this.gamemode,
+        "System": entry.get("System") or system,
+        "SystemAddress": state.get("SystemAddress"),
+        "StarPos": state.get("StarPos"),
+        "Body": body,
+        "Station": station,
+        "Latitude": entry.get("Latitude"),
+        "Longitude": entry.get("Longitude"),
+        "Altitude": entry.get("Altitude"),
+        "Heading": entry.get("Heading"),
+        "OnFoot": state.get("OnFoot"),
+        "Taxi": state.get("Taxi"),
+        "ShipType": ship_name_map.get(ship_type, ship_type) if ship_type else None,
+        "ShipTypeInternal": ship_type,
+        "ShipName": state.get("ShipName"),
+        "ShipIdent": state.get("ShipIdent"),
+        "ShipID": state.get("ShipID"),
+        "GuiFocus": getGuiFocus(),
+    }
+    return {k: v for k, v in meta.items() if v not in (None, "")}
+
+
+def build_pnginfo(meta):
+    """Store metadata as PNG text chunks: one readable chunk per field plus the full set as JSON."""
+    info = PngInfo()
+    if not meta:
+        return info
+    info.add_text("Software", "{} {} / EDMC-Screenshot {}".format(applongname, appversion, this.version))
+    if "Commander" in meta:
+        info.add_text("Author", "CMDR " + meta["Commander"])
+    if "Timestamp" in meta:
+        info.add_text("Creation Time", meta["Timestamp"])
+    info.add_text(
+        "Title", " / ".join(str(meta[k]) for k in ("System", "Body") if k in meta)
+    )
+    for k, v in meta.items():
+        info.add_itxt("ED:" + k, v if isinstance(v, str) else json.dumps(v))
+    info.add_itxt("ED:Metadata", json.dumps(meta, ensure_ascii=False))
+    return info
+
+
+def save_png(img, filename):
+    img.save(filename, "PNG", pnginfo=build_pnginfo(this.meta))
+
+
 def save_screenshot(event):
     if this.crop_status:
-        this.im.save(this.converted, "PNG")
+        save_png(this.im, this.converted)
         this.status["text"] = "Full Screen Saved"
 
 
 def save_crop(event):
     if this.crop_status:
         debug("saving crop?")
-        this.crop.save(this.converted, "PNG")
+        save_png(this.crop, this.converted)
         this.status["text"] = "Crop Saved"
 
 
@@ -470,9 +528,12 @@ def journal_entry(cmdr, is_beta, system, station, entry, state):
         converted = getFilename(entry["Filename"][13:], system, body, cmdr)
         this.converted = converted
 
-        # open the image and save it as PNG
+        this.meta = collect_metadata(cmdr, system, station, body, entry, state)
+        debug("Metadata: {}".format(this.meta))
+
+        # open the image and save it as PNG (with metadata)
         this.im = Image.open(original)
-        this.im.save(converted, "PNG")
+        save_png(this.im, converted)
 
         # create a thumbnail
         this._IMG_THUMB = tk.PhotoImage(data=thumbnail(this.im, 75, "y"))
